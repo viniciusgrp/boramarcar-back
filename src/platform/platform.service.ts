@@ -38,6 +38,7 @@ import {
   matchesSearch,
   resolvePlatformAccessLabel,
   toMonthKey,
+  tutorialCompletionPercent,
 } from './utils/platform-access.util';
 
 function parsePage(
@@ -89,14 +90,14 @@ export class PlatformService {
     const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 20));
 
     const tenants = await this.fetchAllTenants();
-    const ownerEmails = await this.resolveOwnerEmails(
+    const owners = await this.resolveOwnerAuth(
       tenants.map((t) => t.owner_id).filter((id): id is string => Boolean(id)),
     );
 
     const filtered = tenants.filter((tenant) => {
       const label = resolvePlatformAccessLabel(tenant);
       const ownerEmail = tenant.owner_id
-        ? (ownerEmails.get(tenant.owner_id) ?? null)
+        ? (owners.get(tenant.owner_id)?.email ?? null)
         : null;
 
       return (
@@ -114,10 +115,20 @@ export class PlatformService {
     const total = filtered.length;
     const start = (page - 1) * pageSize;
     const slice = filtered.slice(start, start + pageSize);
+    const pageIds = slice.map((tenant) => tenant.id);
+    const [servicesCount, appointmentsCount, professionalsCount] =
+      await Promise.all([
+        this.countRowsByTenant('services', pageIds),
+        this.countRowsByTenant('appointments', pageIds),
+        this.countRowsByTenant('professionals', pageIds, {
+          column: 'deleted_at',
+          is: null,
+        }),
+      ]);
 
     const items: PlatformTenantListItem[] = slice.map((tenant) => {
-      const ownerEmail = tenant.owner_id
-        ? (ownerEmails.get(tenant.owner_id) ?? null)
+      const owner = tenant.owner_id
+        ? (owners.get(tenant.owner_id) ?? null)
         : null;
 
       return {
@@ -125,12 +136,20 @@ export class PlatformService {
         name: tenant.name,
         slug: tenant.slug,
         contactPhone: tenant.contact_phone,
-        ownerEmail,
+        ownerEmail: owner?.email ?? null,
         planTier: tenant.plan_tier,
         subscriptionStatus: tenant.subscription_status,
         trialEndsAt: tenant.trial_ends_at,
         createdAt: tenant.created_at,
         accessLabel: resolvePlatformAccessLabel(tenant),
+        ownerLastSignInAt: owner?.lastSignInAt ?? null,
+        emailConfirmed: owner?.emailConfirmed ?? false,
+        servicesCount: servicesCount.get(tenant.id) ?? 0,
+        appointmentsCount: appointmentsCount.get(tenant.id) ?? 0,
+        tutorialPercent: tutorialCompletionPercent(tenant, {
+          services: servicesCount.get(tenant.id) ?? 0,
+          professionals: professionalsCount.get(tenant.id) ?? 0,
+        }),
       };
     });
 
@@ -755,6 +774,20 @@ export class PlatformService {
     };
   }
 
+  private async countRowsByTenant(
+    table: string,
+    tenantIds: string[],
+    filter?: { column: string; is: null },
+  ): Promise<Map<string, number>> {
+    const entries = await Promise.all(
+      tenantIds.map(
+        async (tenantId) =>
+          [tenantId, await this.countRows(table, tenantId, filter)] as const,
+      ),
+    );
+    return new Map(entries);
+  }
+
   private async countRows(
     table: string,
     tenantId: string,
@@ -944,18 +977,41 @@ export class PlatformService {
     return data.user.email ?? null;
   }
 
-  private async resolveOwnerEmails(
-    ownerIds: string[],
-  ): Promise<Map<string, string>> {
+  private async resolveOwnerAuth(ownerIds: string[]): Promise<
+    Map<
+      string,
+      {
+        email: string | null;
+        lastSignInAt: string | null;
+        emailConfirmed: boolean;
+      }
+    >
+  > {
     const unique = [...new Set(ownerIds)];
-    const map = new Map<string, string>();
+    const map = new Map<
+      string,
+      {
+        email: string | null;
+        lastSignInAt: string | null;
+        emailConfirmed: boolean;
+      }
+    >();
 
     await Promise.all(
       unique.map(async (ownerId) => {
-        const email = await this.resolveUserEmail(ownerId);
-        if (email) {
-          map.set(ownerId, email);
+        const { data, error } = await this.supabaseService
+          .getClient()
+          .auth.admin.getUserById(ownerId);
+
+        if (error || !data.user) {
+          return;
         }
+
+        map.set(ownerId, {
+          email: data.user.email ?? null,
+          lastSignInAt: data.user.last_sign_in_at ?? null,
+          emailConfirmed: Boolean(data.user.email_confirmed_at),
+        });
       }),
     );
 

@@ -1,8 +1,14 @@
 import type { PlanTier } from '../../tenants/entities/plan-tier.type';
 import type { SubscriptionStatus } from '../../tenants/entities/subscription-status.type';
 import type { Tenant } from '../../tenants/entities/tenant.entity';
+import { INITIAL_SETUP_CHECKLIST_VERSION } from '../../tenants/initial-setup.constants';
+import {
+  canAccessDepositFeatures,
+  normalizePlanTier,
+} from '../../tenants/utils/plan-tier.util';
 import {
   hasTenantAdminAccess,
+  isSubscriptionActive,
   isTrialActive,
 } from '../../tenants/utils/tenant-access.util';
 
@@ -110,6 +116,69 @@ export function formatMonthLabel(monthKey: string): string {
     year: 'numeric',
     timeZone: 'UTC',
   });
+}
+
+/**
+ * Percentual dos passos do tutorial que o servidor enxerga.
+ * shortcut: o passo "página pública" fica só no localStorage do admin, então fica de fora.
+ */
+export function tutorialCompletionPercent(
+  tenant: Pick<
+    Tenant,
+    | 'plan_tier'
+    | 'deposit_feature_enabled'
+    | 'subscription_status'
+    | 'contact_phone'
+    | 'address_street'
+    | 'address_city'
+    | 'reviews_enabled'
+    | 'asaas_charges_enabled'
+    | 'initial_setup_completed_at'
+    | 'initial_setup_version'
+    | 'initial_setup_settings_visited_at'
+    | 'initial_setup_booking_link_shared_at'
+    | 'initial_setup_hours_reviewed_at'
+    | 'initial_setup_customer_account_decided_at'
+  >,
+  counts: { services: number; professionals: number },
+): number {
+  const persisted =
+    Boolean(tenant.initial_setup_completed_at) &&
+    (tenant.initial_setup_version ?? 0) >= INITIAL_SETUP_CHECKLIST_VERSION;
+
+  if (persisted) {
+    return 100;
+  }
+
+  const hasContactPhone = Boolean(tenant.contact_phone?.trim());
+  const hasAddress = Boolean(
+    tenant.address_street?.trim() && tenant.address_city?.trim(),
+  );
+  const visitedSettings =
+    Boolean(tenant.initial_setup_settings_visited_at) &&
+    (hasContactPhone || hasAddress);
+  const steps = [
+    counts.services > 0,
+    Boolean(tenant.initial_setup_booking_link_shared_at),
+    hasContactPhone && visitedSettings,
+    Boolean(tenant.initial_setup_hours_reviewed_at),
+    counts.professionals > 1,
+    Boolean(tenant.initial_setup_customer_account_decided_at),
+    Boolean(tenant.reviews_enabled),
+    isSubscriptionActive(tenant.subscription_status),
+  ];
+
+  if (
+    canAccessDepositFeatures(
+      normalizePlanTier(tenant.plan_tier),
+      tenant.deposit_feature_enabled,
+    )
+  ) {
+    steps.push(Boolean(tenant.asaas_charges_enabled));
+  }
+
+  const done = steps.filter(Boolean).length;
+  return Math.round((done / steps.length) * 100);
 }
 
 export function normalizeSubscriptionStatus(
