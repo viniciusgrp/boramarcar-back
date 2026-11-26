@@ -12,6 +12,11 @@ export interface PlatformTenantListItem {
   trialEndsAt: string | null;
   createdAt: string;
   accessLabel: 'active' | 'trial' | 'past_due' | 'canceled' | 'inactive';
+  ownerLastSignInAt: string | null;
+  emailConfirmed: boolean;
+  servicesCount: number;
+  appointmentsCount: number;
+  tutorialPercent: number;
 }
 
 export interface PlatformTenantListResponse {

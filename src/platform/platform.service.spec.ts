@@ -118,7 +118,12 @@ describe('PlatformService', () => {
           }),
         };
       }
-      throw new Error(`unexpected table ${table}`);
+
+      const count =
+        table === 'services' ? 1 : table === 'appointments' ? 4 : 2;
+      const result = Promise.resolve({ count, error: null });
+      const filtered = Object.assign(result, { is: () => result });
+      return { select: () => ({ eq: () => filtered }) };
     });
 
     const getUserById = jest.fn(async (id: string) => ({
@@ -126,6 +131,10 @@ describe('PlatformService', () => {
         user: {
           id,
           email: id === 'owner-1' ? 'ativo@email.com' : 'trial@email.com',
+          last_sign_in_at:
+            id === 'owner-1' ? '2026-11-20T15:00:00.000Z' : null,
+          email_confirmed_at:
+            id === 'owner-1' ? '2026-08-01T00:00:00.000Z' : null,
         },
       },
       error: null,
@@ -151,6 +160,12 @@ describe('PlatformService', () => {
     const all = await service.listTenants({ page: 1, pageSize: 20 });
     expect(all.total).toBe(2);
     expect(all.items[0]?.ownerEmail).toBe('ativo@email.com');
+    expect(all.items[0]?.emailConfirmed).toBe(true);
+    expect(all.items[0]?.ownerLastSignInAt).toBe('2026-11-20T15:00:00.000Z');
+    expect(all.items[0]?.servicesCount).toBe(1);
+    expect(all.items[0]?.appointmentsCount).toBe(4);
+    expect(all.items[0]?.tutorialPercent).toBe(38);
+    expect(all.items[1]?.emailConfirmed).toBe(false);
 
     const onlyTrial = await service.listTenants({
       page: 1,
