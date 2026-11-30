@@ -155,6 +155,7 @@ export class EmailFunnelService {
           hasService: setup.hasService,
           hasBusinessHours: setup.hasBusinessHours,
           hasPublicBooking: setup.hasPublicBooking,
+          isSetupComplete: setup.isSetupComplete,
           now,
           holdSend,
         });
@@ -315,6 +316,7 @@ export class EmailFunnelService {
       hasService: setup.hasService,
       hasBusinessHours: setup.hasBusinessHours,
       hasPublicBooking: setup.hasPublicBooking,
+      isSetupComplete: setup.isSetupComplete,
       now: new Date(),
       holdSend: false,
     });
@@ -329,6 +331,7 @@ export class EmailFunnelService {
     hasService: boolean;
     hasBusinessHours: boolean;
     hasPublicBooking: boolean;
+    isSetupComplete: boolean;
     now: Date;
     holdSend: boolean;
   }): Promise<'sent' | 'skipped' | 'failed' | 'ignored'> {
@@ -380,6 +383,7 @@ export class EmailFunnelService {
       skipIfSetupComplete: params.step.skip_if_setup_complete,
       hasService: params.hasService,
       hasBusinessHours: params.hasBusinessHours,
+      isSetupComplete: params.isSetupComplete,
       alreadyProcessed: already,
       dueStatus,
       hasRecipientEmail: Boolean(params.ownerEmail?.trim()),
@@ -611,13 +615,25 @@ export class EmailFunnelService {
     return data ?? [];
   }
 
+  /**
+   * Resolve setup flags for email funnel eligibility.
+   *
+   * `isSetupComplete` matches the initial-setup checklist core criteria:
+   * professional, service, branding (logo or banner), business hours, and contact phone.
+   * This ensures funnel setup-help emails (nudge_agenda, leave_whatsapp, tutorial)
+   * are only skipped when the page is genuinely usable, not just when 1 service exists.
+   *
+   * Historical context: Before this change, only `hasService && hasBusinessHours` was checked,
+   * causing premature skips for accounts with minimal setup (e.g., 1 service, no logo, no phone).
+   */
   private async resolveSetupFlags(tenantId: string): Promise<{
     hasService: boolean;
     hasBusinessHours: boolean;
     hasPublicBooking: boolean;
+    isSetupComplete: boolean;
   }> {
     const client = this.supabaseService.getClient();
-    const [services, hours, publicBookings] = await Promise.all([
+    const [services, hours, publicBookings, professionals, tenant] = await Promise.all([
       client
         .from('services')
         .select('id', { count: 'exact', head: true })
@@ -633,6 +649,16 @@ export class EmailFunnelService {
         .eq('tenant_id', tenantId)
         .eq('booking_source', 'PUBLIC')
         .limit(1),
+      client
+        .from('professionals')
+        .select('id', { count: 'exact', head: true })
+        .eq('tenant_id', tenantId)
+        .is('deleted_at', null),
+      client
+        .from('tenants')
+        .select('logo_url, banner_url, contact_phone, initial_setup_completed_at, initial_setup_version')
+        .eq('id', tenantId)
+        .maybeSingle(),
     ]);
 
     if (services.error) {
@@ -644,11 +670,31 @@ export class EmailFunnelService {
     if (publicBookings.error) {
       throw new InternalServerErrorException(publicBookings.error.message);
     }
+    if (professionals.error) {
+      throw new InternalServerErrorException(professionals.error.message);
+    }
+    if (tenant.error) {
+      throw new InternalServerErrorException(tenant.error.message);
+    }
+
+    const hasService = (services.count ?? 0) > 0;
+    const hasBusinessHours = (hours.count ?? 0) > 0;
+    const hasProfessional = (professionals.count ?? 0) > 0;
+    const hasBranding = Boolean(tenant.data?.logo_url || tenant.data?.banner_url);
+    const hasContactPhone = Boolean(tenant.data?.contact_phone?.trim());
+
+    const isSetupComplete =
+      hasProfessional &&
+      hasService &&
+      hasBranding &&
+      hasBusinessHours &&
+      hasContactPhone;
 
     return {
-      hasService: (services.count ?? 0) > 0,
-      hasBusinessHours: (hours.count ?? 0) > 0,
+      hasService,
+      hasBusinessHours,
       hasPublicBooking: (publicBookings.count ?? 0) > 0,
+      isSetupComplete,
     };
   }
 

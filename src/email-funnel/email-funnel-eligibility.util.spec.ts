@@ -12,6 +12,7 @@ describe('resolveEmailFunnelEligibility', () => {
     skipIfSetupComplete: true,
     hasService: false,
     hasBusinessHours: false,
+    isSetupComplete: false,
     alreadyProcessed: false,
     isDue: true,
     hasRecipientEmail: true,
@@ -35,14 +36,26 @@ describe('resolveEmailFunnelEligibility', () => {
     ).toBe('paid');
   });
 
-  it('skips setup emails when services and hours exist', () => {
+  it('skips setup emails when setup is truly complete', () => {
     expect(
       resolveEmailFunnelEligibility({
         ...base,
         hasService: true,
         hasBusinessHours: true,
+        isSetupComplete: true,
       }),
     ).toBe('setup_complete');
+  });
+
+  it('still sends setup emails when only service and hours exist without full setup', () => {
+    expect(
+      resolveEmailFunnelEligibility({
+        ...base,
+        hasService: true,
+        hasBusinessHours: true,
+        isSetupComplete: false,
+      }),
+    ).toBe('send');
   });
 
   it('still sends non-setup emails when agenda is already configured', () => {
@@ -94,6 +107,7 @@ describe('resolveEmailFunnelEligibility', () => {
         isDue: false,
         hasService: true,
         hasBusinessHours: true,
+        isSetupComplete: true,
       }),
     ).toBe('not_due');
   });
@@ -119,6 +133,7 @@ describe('resolveEmailFunnelEligibility', () => {
         isDue: true,
         hasService: true,
         hasBusinessHours: true,
+        isSetupComplete: true,
       }),
     ).toBe('setup_complete');
   });

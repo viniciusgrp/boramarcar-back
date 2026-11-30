@@ -27,6 +27,7 @@ export function resolveEmailFunnelEligibility(params: {
   skipIfSetupComplete: boolean;
   hasService: boolean;
   hasBusinessHours: boolean;
+  isSetupComplete: boolean;
   alreadyProcessed: boolean;
   /** @deprecated Prefer dueStatus. Kept for call sites that only know due/not-due. */
   isDue?: boolean;
@@ -83,11 +84,10 @@ export function resolveEmailFunnelEligibility(params: {
     return 'email_unconfirmed';
   }
 
-  if (
-    params.skipIfSetupComplete &&
-    params.hasService &&
-    params.hasBusinessHours
-  ) {
+  // Setup-complete check now uses the full checklist criteria (professional, service,
+  // branding, hours, phone) instead of just service && hours. This prevents premature
+  // skips for accounts with minimal setup (e.g., 1 service, no logo, no phone).
+  if (params.skipIfSetupComplete && params.isSetupComplete) {
     return 'setup_complete';
   }
 
